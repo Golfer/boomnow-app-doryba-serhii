@@ -78,3 +78,5 @@ yarn-debug.log*
 *.local
 .envrc
 
+package-lock.json
+yarn.lock

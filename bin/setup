@@ -19,16 +19,34 @@ FileUtils.chdir APP_ROOT do
   system! "npm install"
 
   puts "\n== Setting up environment variables =="
-  unless File.exist?(".env")
+  if File.exist?(".env")
+    puts "✓ .env file already exists"
+    puts "   If you need to recreate it, run: bin/setup-env"
+  else
+    # Create .env from .env.example if it exists
     if File.exist?(".env.example")
       FileUtils.cp ".env.example", ".env"
       puts "✓ Created .env file from .env.example"
-      puts "⚠️  Please edit .env and add your BOOMNOW_API_KEY"
     else
-      puts "⚠️  .env.example not found. Please create .env manually with your API key."
+      # Create a basic .env file with default template
+      File.write(".env", <<~ENV)
+        # Boomnow API Configuration
+        BOOMNOW_API_ID=your_api_id_here
+        BOOMNOW_API_SECRET=your_api_secret_here
+        BOOMNOW_API_URL=https://api.boomnow.com
+
+        # Redis Configuration
+        REDIS_URL=redis://localhost:6379/0
+      ENV
+      puts "✓ Created .env file with default template"
     end
-  else
-    puts "✓ .env file already exists"
+
+    puts "\n📝 Please edit .env and add your API credentials:"
+    puts "   - BOOMNOW_API_ID: Your Boomnow API ID (required)"
+    puts "   - BOOMNOW_API_SECRET: Your Boomnow API Secret (required)"
+    puts "   - BOOMNOW_API_URL: Boomnow API base URL (default: https://api.boomnow.com)"
+    puts "   - REDIS_URL: Redis connection URL (default: redis://localhost:6379/0)"
+    puts "\n💡 You can edit it with: nano .env  or  vim .env  or your preferred editor"
   end
 
   puts "\n== Checking Redis connection =="

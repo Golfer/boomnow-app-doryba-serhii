@@ -8,6 +8,7 @@ Rails.application.routes.draw do
   # API routes
   namespace :api do
     get "boomnow/fetch", to: "boomnow#fetch"
+    post "boomnow/refresh_token", to: "boomnow#refresh_token"
   end
 
   # Frontend route

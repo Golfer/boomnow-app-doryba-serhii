@@ -26,13 +26,13 @@ bin/setup
 
 This will:
 - Install Ruby and JavaScript dependencies
-- Create `.env` file from `.env.example` (if it doesn't exist)
+- Create `.env` file with all required environment variables (if it doesn't exist)
 - Check Redis connection
 - Set up the database
 - Start the development server
 
 **Important:** After running `bin/setup`, make sure to:
-1. Edit `.env` and add your `BOOMNOW_API_KEY`
+1. Edit `.env` and add your `BOOMNOW_API_ID` and `BOOMNOW_API_SECRET` (the file is created automatically)
 2. Ensure Redis is running (the script will check and warn you if it's not)
 
 ## Manual Setup
@@ -45,14 +45,20 @@ If you prefer to set up manually:
    npm install
    ```
 
-2. **Set up environment variables:**
+2. **Set up environment variables (one-line command):**
+   ```bash
+   bin/setup-env
+   ```
+
+   Or manually:
    ```bash
    cp .env.example .env
    ```
 
-   Then edit `.env` and add your Boomnow API key:
+   Then edit `.env` and add your Boomnow API credentials:
    ```
-   BOOMNOW_API_KEY=your_actual_api_key_here
+   BOOMNOW_API_ID=your_actual_api_id_here
+   BOOMNOW_API_SECRET=your_actual_api_secret_here
    BOOMNOW_API_URL=https://api.boomnow.com
    REDIS_URL=redis://localhost:6379/0
    ```
@@ -117,12 +123,32 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 | Command | Description |
 |---------|-------------|
-| `bin/setup` | Complete setup from scratch (installs deps, creates .env, checks Redis, starts server) |
+| `bin/setup` | Complete setup from scratch (installs deps, creates .env with all API keys, checks Redis, starts server) |
+| `bin/setup-env` | Standalone command to set up/overwrite .env file (useful if you need to recreate it) |
 | `bin/dev` | Start development server (Rails + Vite) |
 | `foreman start -f Procfile.dev` | Alternative way to start development |
 | `foreman start -f Procfile` | Start production server |
 | `bin/rails server` | Start only Rails server |
 | `bin/vite dev` | Start only Vite dev server |
+
+### Quick .env Setup
+
+The `.env` file is automatically created when you run `bin/setup`. If you need to recreate it separately:
+
+**Standalone .env setup (with overwrite confirmation):**
+```bash
+bin/setup-env
+```
+
+This will:
+- Create `.env` file from `.env.example` template (or create default template)
+- Ask for confirmation before overwriting existing `.env`
+- Show detailed instructions for editing the file
+
+**Or manually:**
+```bash
+cp .env.example .env && nano .env  # or use your preferred editor
+```
 
 ## Usage
 
@@ -140,13 +166,42 @@ GET /api/boomnow/fetch?endpoint=YOUR_ENDPOINT&param1=value1&param2=value2
 
 ## Architecture
 
-- **Service Layer**: `app/services/boomnow_api_service.rb` - Handles API requests and Redis caching
+- **Authentication Service**: `app/services/boomnow_auth_service.rb` - Handles bearer token retrieval and Redis caching
+- **API Service**: `app/services/boomnow_api_service.rb` - Handles API requests with automatic token management
 - **Controller**: `app/controllers/api/boomnow_controller.rb` - Rails API endpoint
 - **Frontend**: `app/frontend/components/App.vue` - Vue.js component for the UI
-- **Caching**: Redis with 1-hour expiration for API responses
+- **Caching**: Redis with expiration for both auth tokens and API responses
+
+## Authentication Flow
+
+The app uses a two-step authentication process:
+
+1. **Token Retrieval**: `BoomnowAuthService` fetches a bearer token from the Boomnow API authentication endpoint
+2. **Token Storage**: The token is stored in Redis with automatic expiration
+3. **Token Usage**: `BoomnowApiService` automatically retrieves and uses the cached token for API requests
+4. **Token Refresh**: Tokens are automatically refreshed when they expire or become invalid
+
+### Authentication Endpoint Configuration
+
+The authentication service is configured to work with the Boomnow API. You may need to adjust the following in `app/services/boomnow_auth_service.rb` based on the actual API documentation:
+
+- **Authentication URL**: Currently set to `/auth/token` (line 80)
+- **Request Body Format**: Currently sends `{ api_key: @api_key }` (line 94-96)
+- **Response Field Names**: Looks for `access_token`, `token`, or `bearer_token` (line 103)
+
+Refer to the [Boomnow API Documentation](https://boomnow.stoplight.io/docs/boom-booking-api/n8rmkni89kxf1-create-authentication-token) for the exact endpoint and format.
+
+### Manual Token Refresh
+
+You can manually refresh the authentication token via API:
+
+```bash
+POST /api/boomnow/refresh_token
+```
 
 ## Configuration
 
-- Redis cache expiration: 1 hour (configurable in `BoomnowApiService::CACHE_EXPIRATION`)
-- API base URL: Set via `BOOMNOW_API_URL` environment variable
-- API authentication: Bearer token via `BOOMNOW_API_KEY` environment variable
+- **Redis cache expiration**: 1 hour for API responses (configurable in `BoomnowApiService::CACHE_EXPIRATION`)
+- **Token expiration buffer**: 5 minutes before actual expiry (configurable in `BoomnowAuthService::TOKEN_EXPIRATION_BUFFER`)
+- **API base URL**: Set via `BOOMNOW_API_URL` environment variable
+- **API credentials**: Set via `BOOMNOW_API_ID` and `BOOMNOW_API_SECRET` environment variables (used for authentication)

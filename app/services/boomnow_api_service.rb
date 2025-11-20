@@ -4,8 +4,8 @@ class BoomnowApiService
   CACHE_EXPIRATION = 1.hour
 
   def initialize
-    @api_key = ENV.fetch("BOOMNOW_API_KEY")
     @api_url = ENV.fetch("BOOMNOW_API_URL", "https://api.boomnow.com")
+    @auth_service = BoomnowAuthService.new
   end
 
   def fetch_data(endpoint, params = {})
@@ -35,6 +35,13 @@ class BoomnowApiService
   def make_api_request(endpoint, params = {})
     url = "#{@api_url}/#{endpoint}"
 
+    # Get bearer token from auth service (will fetch from Redis or API)
+    bearer_token = @auth_service.get_bearer_token
+
+    unless bearer_token
+      return { error: "Failed to obtain authentication token" }
+    end
+
     conn = Faraday.new(url: url) do |f|
       f.request :retry, {
         retry_statuses: [429, 500, 502, 503, 504],
@@ -45,9 +52,23 @@ class BoomnowApiService
     end
 
     response = conn.get do |req|
-      req.headers["Authorization"] = "Bearer #{@api_key}"
+      req.headers["Authorization"] = "Bearer #{bearer_token}"
       req.headers["Content-Type"] = "application/json"
       req.params.merge!(params) if params.any?
+    end
+
+    # If token expired, try refreshing and retry once
+    if response.status == 401
+      Rails.logger.warn "Token expired, refreshing..."
+      bearer_token = @auth_service.refresh_token
+
+      if bearer_token
+        response = conn.get do |req|
+          req.headers["Authorization"] = "Bearer #{bearer_token}"
+          req.headers["Content-Type"] = "application/json"
+          req.params.merge!(params) if params.any?
+        end
+      end
     end
 
     if response.success?
