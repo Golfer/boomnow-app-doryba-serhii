@@ -227,7 +227,7 @@ export default {
         }
 
         const queryString = new URLSearchParams({
-          endpoint: 'search', // or whatever endpoint you need
+          endpoint: 'listings',
           ...params
         }).toString()
 

@@ -4,7 +4,7 @@ class BoomnowApiService
   CACHE_EXPIRATION = 1.hour
 
   def initialize
-    @api_url = ENV.fetch("BOOMNOW_API_URL", "https://api.boomnow.com")
+    @api_url = ENV.fetch("BOOMNOW_API_URL", "https://app.boomnow.com")
     @auth_service = BoomnowAuthService.new
   end
 
@@ -55,22 +55,12 @@ class BoomnowApiService
       f.adapter Faraday.default_adapter
     end
 
-    # Try POST first (many booking APIs use POST for search), fallback to GET
-    response = conn.post do |req|
+    # Use GET request for listings endpoint
+    response = conn.get do |req|
       req.headers["Accept"] = "application/json"
       req.headers["Authorization"] = "Bearer #{bearer_token}"
       req.headers["Content-Type"] = "application/json"
-      req.body = params.to_json if params.any?
-    end
-
-    # If POST returns 405 (Method Not Allowed), try GET
-    if response.status == 405
-      response = conn.get do |req|
-        req.headers["Accept"] = "application/json"
-        req.headers["Authorization"] = "Bearer #{bearer_token}"
-        req.headers["Content-Type"] = "application/json"
-        req.params.merge!(params) if params.any?
-      end
+      req.params.merge!(params) if params.any?
     end
 
     # If token expired, try refreshing and retry once
@@ -78,21 +68,11 @@ class BoomnowApiService
       bearer_token = @auth_service.refresh_token
 
       if bearer_token
-        response = conn.post do |req|
+        response = conn.get do |req|
           req.headers["Accept"] = "application/json"
           req.headers["Authorization"] = "Bearer #{bearer_token}"
           req.headers["Content-Type"] = "application/json"
-          req.body = params.to_json if params.any?
-        end
-
-        # If POST fails, try GET
-        if response.status == 405
-          response = conn.get do |req|
-            req.headers["Accept"] = "application/json"
-            req.headers["Authorization"] = "Bearer #{bearer_token}"
-            req.headers["Content-Type"] = "application/json"
-            req.params.merge!(params) if params.any?
-          end
+          req.params.merge!(params) if params.any?
         end
       end
     end
