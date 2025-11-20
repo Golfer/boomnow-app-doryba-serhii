@@ -1,0 +1,17 @@
+#!/usr/bin/env ruby
+
+# This script runs both Rails and Vite using Procfile.dev
+# You can also use: foreman start -f Procfile.dev
+
+if system("which foreman > /dev/null 2>&1")
+  exec "foreman start -f Procfile.dev"
+else
+  puts "Foreman not found. Installing..."
+  puts "Run: gem install foreman"
+  puts "Or install via: bundle install"
+  puts ""
+  puts "Alternatively, run processes separately:"
+  puts "  Terminal 1: bin/rails server"
+  puts "  Terminal 2: bin/vite dev"
+  exit 1
+end
