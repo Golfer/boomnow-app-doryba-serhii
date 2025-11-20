@@ -25,15 +25,19 @@ class BoomnowApiService
 
     response
   rescue StandardError => e
-    Rails.logger.error "Boomnow API Error: #{e.message}"
-    Rails.logger.error e.backtrace.join("\n")
     { error: e.message }
   end
 
   private
 
   def make_api_request(endpoint, params = {})
-    url = "#{@api_url}/#{endpoint}"
+    # Use the same API path structure as authentication
+    # If endpoint already includes the full path, use it as-is, otherwise prepend /open_api/v1/
+    if endpoint.start_with?('/')
+      url = "#{@api_url}#{endpoint}"
+    else
+      url = "#{@api_url}/open_api/v1/#{endpoint}"
+    end
 
     # Get bearer token from auth service (will fetch from Redis or API)
     bearer_token = @auth_service.get_bearer_token
@@ -51,30 +55,74 @@ class BoomnowApiService
       f.adapter Faraday.default_adapter
     end
 
-    response = conn.get do |req|
+    # Try POST first (many booking APIs use POST for search), fallback to GET
+    response = conn.post do |req|
+      req.headers["Accept"] = "application/json"
       req.headers["Authorization"] = "Bearer #{bearer_token}"
       req.headers["Content-Type"] = "application/json"
-      req.params.merge!(params) if params.any?
+      req.body = params.to_json if params.any?
+    end
+
+    # If POST returns 405 (Method Not Allowed), try GET
+    if response.status == 405
+      response = conn.get do |req|
+        req.headers["Accept"] = "application/json"
+        req.headers["Authorization"] = "Bearer #{bearer_token}"
+        req.headers["Content-Type"] = "application/json"
+        req.params.merge!(params) if params.any?
+      end
     end
 
     # If token expired, try refreshing and retry once
     if response.status == 401
-      Rails.logger.warn "Token expired, refreshing..."
       bearer_token = @auth_service.refresh_token
 
       if bearer_token
-        response = conn.get do |req|
+        response = conn.post do |req|
+          req.headers["Accept"] = "application/json"
           req.headers["Authorization"] = "Bearer #{bearer_token}"
           req.headers["Content-Type"] = "application/json"
-          req.params.merge!(params) if params.any?
+          req.body = params.to_json if params.any?
+        end
+
+        # If POST fails, try GET
+        if response.status == 405
+          response = conn.get do |req|
+            req.headers["Accept"] = "application/json"
+            req.headers["Authorization"] = "Bearer #{bearer_token}"
+            req.headers["Content-Type"] = "application/json"
+            req.params.merge!(params) if params.any?
+          end
         end
       end
     end
 
     if response.success?
-      JSON.parse(response.body)
+      # Check if response is HTML instead of JSON
+      if response.body.strip.start_with?('<', '<!')
+        return { error: "API returned HTML instead of JSON. Check endpoint URL: #{url}. Response preview: #{response.body[0..200]}" }
+      end
+
+      begin
+        JSON.parse(response.body)
+      rescue JSON::ParserError => e
+        return { error: "Invalid JSON response: #{e.message}. Response preview: #{response.body[0..200]}" }
+      end
     else
-      { error: "API request failed with status #{response.status}: #{response.body}" }
+      # Check if error response is HTML
+      error_body = response.body
+      if error_body.strip.start_with?('<', '<!')
+        return { error: "API endpoint returned HTML (status #{response.status}). Check if endpoint URL is correct: #{url}" }
+      end
+
+      # Try to parse error response as JSON to get detailed error message
+      begin
+        error_json = JSON.parse(error_body)
+        error_message = error_json["error"] || error_json["message"] || error_json["errors"] || error_body[0..500]
+        { error: error_message, status: response.status, details: error_json }
+      rescue JSON::ParserError
+        { error: "API request failed with status #{response.status}: #{error_body[0..500]}", status: response.status }
+      end
     end
   end
 

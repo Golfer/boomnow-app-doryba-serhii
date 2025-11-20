@@ -7,7 +7,7 @@ class BoomnowAuthService
   def initialize
     @api_id = ENV.fetch("BOOMNOW_API_ID")
     @api_secret = ENV.fetch("BOOMNOW_API_SECRET")
-    @api_url = ENV.fetch("BOOMNOW_API_URL", "https://api.boomnow.com")
+    @api_url = ENV.fetch("BOOMNOW_API_URL")
   end
 
   # Get a valid bearer token, fetching a new one if needed
@@ -62,15 +62,11 @@ class BoomnowAuthService
         expires_in: expires_in.seconds - TOKEN_EXPIRATION_BUFFER
       )
 
-      Rails.logger.info "Boomnow auth token stored in Redis, expires in #{expires_in} seconds"
       response[:token]
     else
-      Rails.logger.error "Failed to fetch Boomnow auth token: #{response[:error]}"
       nil
     end
   rescue StandardError => e
-    Rails.logger.error "Boomnow Auth Error: #{e.message}"
-    Rails.logger.error e.backtrace.join("\n")
     nil
   end
 
@@ -78,7 +74,7 @@ class BoomnowAuthService
     # Based on Boomnow API documentation: https://boomnow.stoplight.io/docs/boom-booking-api/n8rmkni89kxf1-create-authentication-token
     # This endpoint requires API ID and API Secret and returns a bearer token
 
-    auth_url = "#{@api_url}/auth/token" # Adjust endpoint based on actual API docs
+    auth_url = "#{@api_url}/open_api/v1/auth/token" # Adjust endpoint based on actual API docs
 
     conn = Faraday.new(url: auth_url) do |f|
       f.request :retry, {
@@ -90,6 +86,7 @@ class BoomnowAuthService
     end
 
     response = conn.post do |req|
+      req.headers["Accept"] = "application/json"
       req.headers["Content-Type"] = "application/json"
       # Send API ID and Secret in request body
       req.body = {
@@ -99,18 +96,40 @@ class BoomnowAuthService
     end
 
     if response.success?
-      parsed_response = JSON.parse(response.body)
+      # Check if response is HTML instead of JSON
+      if response.body.strip.start_with?('<', '<!')
+        return { error: "API returned HTML instead of JSON. Check endpoint URL: #{auth_url}. Response preview: #{response.body[0..200]}" }
+      end
 
-      token = parsed_response["access_token"]
-      expires_in = parsed_response["expires_in"]
+      begin
+        parsed_response = JSON.parse(response.body)
+      rescue JSON::ParserError => e
+        return { error: "Invalid JSON response: #{e.message}. Response preview: #{response.body[0..200]}" }
+      end
+
+      # Try different possible token field names
+      token = parsed_response["access_token"] ||
+              parsed_response["token"] ||
+              parsed_response["accessToken"] ||
+              parsed_response["bearer_token"]
+
+      expires_in = parsed_response["expires_in"] ||
+                   parsed_response["expiresIn"] ||
+                   parsed_response["expires_in_seconds"]
 
       if token
         { token: token, expires_in: expires_in }
       else
-        { error: "Token not found in API response" }
+        { error: "Token not found in API response. Available keys: #{parsed_response.keys.join(', ')}" }
       end
     else
-      { error: "Authentication failed with status #{response.status}: #{response.body}" }
+      # Check if error response is HTML
+      error_body = response.body
+      if error_body.strip.start_with?('<', '<!')
+        return { error: "API endpoint returned HTML (status #{response.status}). Check if endpoint URL is correct: #{auth_url}" }
+      end
+
+      { error: "Authentication failed with status #{response.status}: #{error_body[0..500]}" }
     end
   end
 end
